@@ -1,5 +1,10 @@
 /* TFP Admin Dashboard interactions */
 document.addEventListener('DOMContentLoaded', function () {
+    // Prevent duplicate Payouts return links if a cached/template fragment outputs the action twice.
+    var payoutBackLinks = document.querySelectorAll('.tfp-payments-page-heading .tfp-payouts-back-top');
+    payoutBackLinks.forEach(function (link, index) {
+        if (index > 0) link.remove();
+    });
     var app = document.querySelector('.tfp-admin-app');
     if (app) {
         var main = app.querySelector('.tfp-admin-main');
@@ -89,13 +94,20 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 });
 
-/* Course Editor: submit the active reading form from the page-level Save button. */
+/* Course Editor: submit the active content form from the page-level Save button. */
 document.addEventListener('click', function (event) {
     var saveTrigger = event.target.closest('[data-tfp-editor-save-trigger]');
     if (saveTrigger) {
-        var readingForm = document.querySelector('.tfp-editor-reading-form');
-        if (readingForm) {
-            readingForm.requestSubmit();
+        var editorForm = document.querySelector('.tfp-editor-reading-form, .tfp-homework-editor-form, .tfp-test-editor-form');
+        if (editorForm) {
+            if (editorForm.classList.contains('tfp-test-editor-form')) {
+                var testSaveButton = editorForm.querySelector('button[name="tfp_course_editor_action"]');
+                if (testSaveButton) {
+                    editorForm.requestSubmit(testSaveButton);
+                }
+            } else {
+                editorForm.requestSubmit();
+            }
         }
     }
 

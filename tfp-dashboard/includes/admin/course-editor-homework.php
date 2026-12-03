@@ -2,8 +2,9 @@
 if (!defined('ABSPATH')) { exit; }
 
 $homework_questions = function_exists('tfp_week_get_homework_questions') ? (array) tfp_week_get_homework_questions($week_id, false) : [];
-$selected_homework_id = isset($_GET['homework_id']) ? sanitize_text_field(wp_unslash($_GET['homework_id'])) : '';
-if (!$selected_homework_id && !empty($homework_questions)) {
+$is_new_homework = !empty($_GET['homework_new']);
+$selected_homework_id = $is_new_homework ? '' : (isset($_GET['homework_id']) ? sanitize_text_field(wp_unslash($_GET['homework_id'])) : '');
+if (!$is_new_homework && !$selected_homework_id && !empty($homework_questions)) {
     $selected_homework_id = (string) ($homework_questions[0]['id'] ?? '');
 }
 $selected_homework = null;
@@ -13,44 +14,131 @@ foreach ($homework_questions as $question) {
         break;
     }
 }
-
-if ('POST' === strtoupper($_SERVER['REQUEST_METHOD'] ?? '') && isset($_POST['tfp_course_editor_action']) && 'save_homework' === sanitize_key(wp_unslash($_POST['tfp_course_editor_action']))) {
-    check_admin_referer('tfp_course_editor_' . $course_id . '_' . $week_id);
-    $qid = isset($_POST['homework_id']) ? sanitize_text_field(wp_unslash($_POST['homework_id'])) : '';
-    $type = isset($_POST['homework_type']) ? sanitize_key(wp_unslash($_POST['homework_type'])) : 'multiple_choice';
-    if (!in_array($type, ['multiple_choice', 'written', 'both'], true)) { $type = 'multiple_choice'; }
-    $options_text = isset($_POST['homework_options_text']) ? sanitize_textarea_field(wp_unslash($_POST['homework_options_text'])) : '';
-    $options = array_values(array_filter(array_map('sanitize_text_field', preg_split('/\r\n|\r|\n/', $options_text)), static function ($v) { return $v !== ''; }));
-    $correct_answer = isset($_POST['homework_correct_answer']) ? sanitize_text_field(wp_unslash($_POST['homework_correct_answer'])) : '';
-    $correct_index = null;
-    foreach ($options as $i => $option) { if ($correct_answer !== '' && $option === $correct_answer) { $correct_index = $i; break; } }
-    $prompt = isset($_POST['homework_prompt']) ? sanitize_textarea_field(wp_unslash($_POST['homework_prompt'])) : '';
-    $mc_prompt = isset($_POST['homework_mc_prompt']) ? sanitize_textarea_field(wp_unslash($_POST['homework_mc_prompt'])) : '';
-    $written_prompt = isset($_POST['homework_written_prompt']) ? sanitize_textarea_field(wp_unslash($_POST['homework_written_prompt'])) : '';
-    $entry = [
-        'id' => $qid,
-        'type' => $type,
-        'prompt' => $type === 'both' ? $mc_prompt : $prompt,
-        'options' => $options,
-        'correct_index' => $correct_index,
-        'correct_answer' => $correct_answer,
-        'expected_response_guide' => isset($_POST['homework_expected_guide']) ? sanitize_textarea_field(wp_unslash($_POST['homework_expected_guide'])) : '',
-        'answer_explanation' => isset($_POST['homework_explanation']) ? sanitize_textarea_field(wp_unslash($_POST['homework_explanation'])) : '',
-        'supporting_scriptures' => isset($_POST['homework_scriptures']) ? sanitize_text_field(wp_unslash($_POST['homework_scriptures'])) : '',
-        'mc_prompt' => $mc_prompt,
-        'written_prompt' => $written_prompt,
+if ($is_new_homework) {
+    $selected_homework = [
+        'id' => '',
+        'type' => 'multiple_choice',
+        'prompt' => '',
+        'options' => [],
+        'correct_index' => null,
+        'correct_answer' => '',
+        'expected_response_guide' => '',
+        'answer_explanation' => '',
+        'supporting_scriptures' => '',
+        'mc_prompt' => '',
+        'written_prompt' => '',
     ];
-    $updated = [];
-    $found = false;
-    foreach ($homework_questions as $question) {
-        if ((string) ($question['id'] ?? '') === $qid) { $updated[] = $entry; $found = true; }
-        else { $updated[] = $question; }
-    }
-    if ($found && current_user_can('edit_post', $week_id)) {
-        update_post_meta($week_id, 'tfp_week_homework_questions', wp_json_encode($updated));
-        $homework_questions = $updated;
-        $selected_homework = $entry;
-        echo '<div class="tfp-editor-notice" role="status">' . esc_html__('Homework item saved successfully.', 'tfp-dashboard') . '</div>';
+}
+
+if ('POST' === strtoupper($_SERVER['REQUEST_METHOD'] ?? '') && isset($_POST['tfp_course_editor_action'])) {
+    $action = sanitize_key(wp_unslash($_POST['tfp_course_editor_action']));
+    if (in_array($action, ['create_homework', 'save_homework', 'duplicate_homework', 'delete_homework'], true)) {
+        check_admin_referer('tfp_course_editor_' . $course_id . '_' . $week_id);
+        $qid = isset($_POST['homework_id']) ? sanitize_text_field(wp_unslash($_POST['homework_id'])) : '';
+        $found_index = -1;
+        foreach ($homework_questions as $index => $question) {
+            if ((string) ($question['id'] ?? '') === $qid) {
+                $found_index = $index;
+                break;
+            }
+        }
+
+        if (!current_user_can('edit_post', $week_id)) {
+            echo '<div class="tfp-editor-notice" role="alert">' . esc_html__('You do not have permission to edit this week.', 'tfp-dashboard') . '</div>';
+        } elseif ($action === 'delete_homework' && $found_index >= 0) {
+            array_splice($homework_questions, $found_index, 1);
+            update_post_meta($week_id, 'tfp_week_homework_questions', wp_json_encode(array_values($homework_questions)));
+            $selected_homework_id = !empty($homework_questions) ? (string) ($homework_questions[0]['id'] ?? '') : '';
+            $selected_homework = !empty($homework_questions) ? $homework_questions[0] : null;
+            $is_new_homework = false;
+            echo '<div class="tfp-editor-notice" role="status">' . esc_html__('Homework item removed. Existing student response records have been retained.', 'tfp-dashboard') . '</div>';
+        } elseif ($action === 'duplicate_homework' && $found_index >= 0) {
+            $copy = $homework_questions[$found_index];
+            $copy['id'] = 'q' . wp_generate_password(12, false, false);
+            if (!empty($copy['prompt'])) {
+                $copy['prompt'] = (string) $copy['prompt'] . ' (Copy)';
+            }
+            if (!empty($copy['mc_prompt'])) {
+                $copy['mc_prompt'] = (string) $copy['mc_prompt'] . ' (Copy)';
+            }
+            array_splice($homework_questions, $found_index + 1, 0, [$copy]);
+            update_post_meta($week_id, 'tfp_week_homework_questions', wp_json_encode(array_values($homework_questions)));
+            $selected_homework_id = (string) $copy['id'];
+            $selected_homework = $copy;
+            $is_new_homework = false;
+            echo '<div class="tfp-editor-notice" role="status">' . esc_html__('Homework item duplicated.', 'tfp-dashboard') . '</div>';
+        } elseif (in_array($action, ['create_homework', 'save_homework'], true)) {
+            $type = isset($_POST['homework_type']) ? sanitize_key(wp_unslash($_POST['homework_type'])) : 'multiple_choice';
+            if (!in_array($type, ['multiple_choice', 'written', 'both'], true)) {
+                $type = 'multiple_choice';
+            }
+            $options_text = isset($_POST['homework_options_text']) ? sanitize_textarea_field(wp_unslash($_POST['homework_options_text'])) : '';
+            $options = array_values(array_filter(array_map('sanitize_text_field', preg_split('/\r\n|\r|\n/', $options_text)), static function ($value) {
+                return $value !== '';
+            }));
+            $correct_answer = isset($_POST['homework_correct_answer']) ? sanitize_text_field(wp_unslash($_POST['homework_correct_answer'])) : '';
+            $correct_index = null;
+            foreach ($options as $index => $option) {
+                if ($correct_answer !== '' && $option === $correct_answer) {
+                    $correct_index = $index;
+                    break;
+                }
+            }
+            $prompt = isset($_POST['homework_prompt']) ? sanitize_textarea_field(wp_unslash($_POST['homework_prompt'])) : '';
+            $mc_prompt = isset($_POST['homework_mc_prompt']) ? sanitize_textarea_field(wp_unslash($_POST['homework_mc_prompt'])) : '';
+            $written_prompt = isset($_POST['homework_written_prompt']) ? sanitize_textarea_field(wp_unslash($_POST['homework_written_prompt'])) : '';
+            $primary_prompt = $type === 'both' ? $mc_prompt : $prompt;
+
+            if (trim($primary_prompt) === '') {
+                $selected_homework_id = $qid;
+                $selected_homework = [
+                    'id' => $qid,
+                    'type' => $type,
+                    'prompt' => $primary_prompt,
+                    'options' => $options,
+                    'correct_index' => $correct_index,
+                    'correct_answer' => $correct_answer,
+                    'expected_response_guide' => isset($_POST['homework_expected_guide']) ? sanitize_textarea_field(wp_unslash($_POST['homework_expected_guide'])) : '',
+                    'answer_explanation' => isset($_POST['homework_explanation']) ? sanitize_textarea_field(wp_unslash($_POST['homework_explanation'])) : '',
+                    'supporting_scriptures' => isset($_POST['homework_scriptures']) ? sanitize_text_field(wp_unslash($_POST['homework_scriptures'])) : '',
+                    'mc_prompt' => $mc_prompt,
+                    'written_prompt' => $written_prompt,
+                ];
+                $is_new_homework = ($action === 'create_homework');
+                echo '<div class="tfp-editor-notice" role="alert">' . esc_html__('Please enter a question prompt before saving.', 'tfp-dashboard') . '</div>';
+            } else {
+                $entry_id = $qid !== '' ? $qid : ('q' . wp_generate_password(12, false, false));
+                $entry = [
+                    'id' => $entry_id,
+                    'type' => $type,
+                    'prompt' => $primary_prompt,
+                    'options' => $options,
+                    'correct_index' => $correct_index,
+                    'correct_answer' => $correct_answer,
+                    'expected_response_guide' => isset($_POST['homework_expected_guide']) ? sanitize_textarea_field(wp_unslash($_POST['homework_expected_guide'])) : '',
+                    'answer_explanation' => isset($_POST['homework_explanation']) ? sanitize_textarea_field(wp_unslash($_POST['homework_explanation'])) : '',
+                    'supporting_scriptures' => isset($_POST['homework_scriptures']) ? sanitize_text_field(wp_unslash($_POST['homework_scriptures'])) : '',
+                    'mc_prompt' => $mc_prompt,
+                    'written_prompt' => $written_prompt,
+                ];
+
+                if ($action === 'create_homework' && $qid === '') {
+                    $homework_questions[] = $entry;
+                    update_post_meta($week_id, 'tfp_week_homework_questions', wp_json_encode(array_values($homework_questions)));
+                    $selected_homework_id = $entry_id;
+                    $selected_homework = $entry;
+                    $is_new_homework = false;
+                    echo '<div class="tfp-editor-notice" role="status">' . esc_html__('Homework item created successfully.', 'tfp-dashboard') . '</div>';
+                } elseif ($action === 'save_homework' && $found_index >= 0) {
+                    $homework_questions[$found_index] = array_merge($homework_questions[$found_index], $entry);
+                    update_post_meta($week_id, 'tfp_week_homework_questions', wp_json_encode(array_values($homework_questions)));
+                    $selected_homework_id = $entry_id;
+                    $selected_homework = $homework_questions[$found_index];
+                    $is_new_homework = false;
+                    echo '<div class="tfp-editor-notice" role="status">' . esc_html__('Homework item saved successfully.', 'tfp-dashboard') . '</div>';
+                }
+            }
+        }
     }
 }
 
@@ -72,7 +160,8 @@ if ('POST' === strtoupper($_SERVER['REQUEST_METHOD'] ?? '') && isset($_POST['tfp
 </style>
 <section class="tfp-editor-workspace tfp-editor-homework-workspace" id="tfp-homework-editor">
     <div class="tfp-editor-workspace-heading">
-        <div><h2><?php esc_html_e('Homework Editor', 'tfp-dashboard'); ?></h2><p><?php esc_html_e('Edit reflection work, multiple choice, written answer, explanation, and supporting scriptures', 'tfp-dashboard'); ?></p></div>
+        <div><h2><?php esc_html_e('Homework Editor', 'tfp-dashboard'); ?></h2><p><?php esc_html_e('Create and manage reflection work, multiple choice, written answer, explanation, and supporting scriptures', 'tfp-dashboard'); ?></p></div>
+        <a class="tfp-editor-secondary" href="<?php echo esc_url(add_query_arg(['week_editor' => '1', 'week_id' => $week_id, 'editor_tab' => 'homework', 'homework_new' => '1'], tfp_admin_course_detail_url($course_id))); ?>"><?php esc_html_e('+ Add Homework', 'tfp-dashboard'); ?></a>
         <span class="tfp-editor-count"><?php echo esc_html(sprintf(__('%d items', 'tfp-dashboard'), count($homework_questions))); ?></span>
     </div>
     <div class="tfp-editor-columns">
@@ -89,7 +178,7 @@ if ('POST' === strtoupper($_SERVER['REQUEST_METHOD'] ?? '') && isset($_POST['tfp
             </div>
         </section>
         <section class="tfp-editor-edit-panel">
-            <h3><?php esc_html_e('Edit Homework Item', 'tfp-dashboard'); ?></h3>
+            <h3><?php echo $is_new_homework ? esc_html__('Add Homework Item', 'tfp-dashboard') : esc_html__('Edit Homework Item', 'tfp-dashboard'); ?></h3>
             <?php if ($selected_homework) :
                 $hw_type = (string) ($selected_homework['type'] ?? 'multiple_choice');
                 $hw_options = (array) ($selected_homework['options'] ?? []);
@@ -98,7 +187,7 @@ if ('POST' === strtoupper($_SERVER['REQUEST_METHOD'] ?? '') && isset($_POST['tfp
             ?>
             <form method="post" class="tfp-homework-editor-form">
                 <?php wp_nonce_field('tfp_course_editor_' . $course_id . '_' . $week_id); ?>
-                <input type="hidden" name="tfp_course_editor_action" value="save_homework">
+                <input type="hidden" name="tfp_course_editor_action" value="<?php echo esc_attr($is_new_homework ? 'create_homework' : 'save_homework'); ?>">
                 <input type="hidden" name="homework_id" value="<?php echo esc_attr($selected_homework_id); ?>">
                 <fieldset class="tfp-homework-format">
                     <legend><?php esc_html_e('Question Format', 'tfp-dashboard'); ?></legend>
@@ -121,7 +210,15 @@ if ('POST' === strtoupper($_SERVER['REQUEST_METHOD'] ?? '') && isset($_POST['tfp
                 </div>
                 <label><?php esc_html_e('Answer Explanation', 'tfp-dashboard'); ?><textarea name="homework_explanation" rows="2"><?php echo esc_textarea((string) ($selected_homework['answer_explanation'] ?? '')); ?></textarea></label>
                 <label data-hw-scriptures <?php echo $hw_type === 'multiple_choice' ? 'hidden' : ''; ?>><?php esc_html_e('Supporting Scriptures', 'tfp-dashboard'); ?><input type="text" name="homework_scriptures" value="<?php echo esc_attr((string) ($selected_homework['supporting_scriptures'] ?? '')); ?>"></label>
-                <div class="tfp-editor-actions"><button type="submit" class="tfp-editor-save"><img class="tfp-homework-save-icon" src="https://thefollowproject.com/thefollowprojectstaging/wp-content/uploads/2026/11/Save.png" alt=""> <?php esc_html_e('Save', 'tfp-dashboard'); ?></button></div>
+                <div class="tfp-editor-actions">
+                    <button type="submit" class="tfp-editor-save"><img class="tfp-homework-save-icon" src="https://thefollowproject.com/thefollowprojectstaging/wp-content/uploads/2026/11/Save.png" alt=""> <?php echo $is_new_homework ? esc_html__('Create Homework', 'tfp-dashboard') : esc_html__('Save', 'tfp-dashboard'); ?></button>
+                    <?php if (!$is_new_homework) : ?>
+                        <button type="submit" name="tfp_course_editor_action" value="duplicate_homework" class="tfp-editor-secondary"><?php esc_html_e('Duplicate', 'tfp-dashboard'); ?></button>
+                        <button type="submit" name="tfp_course_editor_action" value="delete_homework" class="tfp-editor-secondary" onclick="return confirm('<?php echo esc_js(__('Remove this homework item? Existing student response records will be retained.', 'tfp-dashboard')); ?>');"><?php esc_html_e('Remove', 'tfp-dashboard'); ?></button>
+                    <?php else : ?>
+                        <a class="tfp-editor-secondary" href="<?php echo esc_url(add_query_arg(['week_editor' => '1', 'week_id' => $week_id, 'editor_tab' => 'homework'], tfp_admin_course_detail_url($course_id))); ?>"><?php esc_html_e('Cancel', 'tfp-dashboard'); ?></a>
+                    <?php endif; ?>
+                </div>
             </form>
             <?php else : ?><p class="tfp-editor-empty"><?php esc_html_e('Select a homework item from the list to edit it.', 'tfp-dashboard'); ?></p><?php endif; ?>
         </section>

@@ -2,8 +2,9 @@
 if (!defined('ABSPATH')) { exit; }
 
 $test_questions = function_exists('tfp_week_get_test_questions') ? (array) tfp_week_get_test_questions($week_id, false) : [];
-$selected_test_id = isset($_GET['test_id']) ? sanitize_text_field(wp_unslash($_GET['test_id'])) : '';
-if ($selected_test_id === '' && !empty($test_questions)) {
+$is_new_test = !empty($_GET['test_new']);
+$selected_test_id = $is_new_test ? '' : (isset($_GET['test_id']) ? sanitize_text_field(wp_unslash($_GET['test_id'])) : '');
+if (!$is_new_test && $selected_test_id === '' && !empty($test_questions)) {
     $selected_test_id = (string) ($test_questions[0]['id'] ?? '');
 }
 $selected_test = null;
@@ -13,50 +14,100 @@ foreach ($test_questions as $question) {
         break;
     }
 }
+if ($is_new_test) {
+    $selected_test = [
+        'id' => '',
+        'type' => 'multiple_choice',
+        'prompt' => '',
+        'mc_prompt' => '',
+        'written_prompt' => '',
+        'options' => [],
+        'correct_answer' => '',
+        'written_correct_answer' => '',
+        'correct_index' => null,
+        'explanation' => '',
+        'written_explanation' => '',
+        'mastery_tags' => [],
+        'supporting_scriptures' => '',
+    ];
+}
 
 if ('POST' === strtoupper($_SERVER['REQUEST_METHOD'] ?? '') && isset($_POST['tfp_course_editor_action'])) {
     $test_action = sanitize_key(wp_unslash($_POST['tfp_course_editor_action']));
-    if (in_array($test_action, ['save_test', 'duplicate_test', 'remove_test'], true)) {
+    if (in_array($test_action, ['create_test', 'save_test', 'duplicate_test', 'remove_test'], true)) {
         check_admin_referer('tfp_course_editor_' . $course_id . '_' . $week_id);
         $qid = isset($_POST['test_id']) ? sanitize_text_field(wp_unslash($_POST['test_id'])) : '';
         $found_index = -1;
         foreach ($test_questions as $index => $question) {
-            if ((string) ($question['id'] ?? '') === $qid) { $found_index = $index; break; }
+            if ((string) ($question['id'] ?? '') === $qid) {
+                $found_index = $index;
+                break;
+            }
         }
 
-        if ($found_index >= 0 && current_user_can('edit_post', $week_id)) {
-            if ($test_action === 'remove_test') {
-                array_splice($test_questions, $found_index, 1);
-                update_post_meta($week_id, 'tfp_week_test_questions', wp_json_encode(array_values($test_questions)));
-                $selected_test_id = !empty($test_questions) ? (string) ($test_questions[0]['id'] ?? '') : '';
-                $selected_test = !empty($test_questions) ? $test_questions[0] : null;
-                echo '<div class="tfp-editor-notice" role="status">' . esc_html__('Test question removed.', 'tfp-dashboard') . '</div>';
-            } elseif ($test_action === 'duplicate_test') {
-                $copy = $test_questions[$found_index];
-                $copy['id'] = 'q' . wp_generate_password(8, false, false);
-                $copy['prompt'] = (string) ($copy['prompt'] ?? '') . ' (Copy)';
-                array_splice($test_questions, $found_index + 1, 0, [$copy]);
-                update_post_meta($week_id, 'tfp_week_test_questions', wp_json_encode(array_values($test_questions)));
-                $selected_test_id = (string) $copy['id'];
-                $selected_test = $copy;
-                echo '<div class="tfp-editor-notice" role="status">' . esc_html__('Test question duplicated.', 'tfp-dashboard') . '</div>';
-            } elseif ($test_action === 'save_test') {
-                $type = isset($_POST['test_type']) ? sanitize_key(wp_unslash($_POST['test_type'])) : 'multiple_choice';
-                if (!in_array($type, ['multiple_choice', 'written', 'both'], true)) { $type = 'multiple_choice'; }
-                $options_text = isset($_POST['test_options_text']) ? sanitize_textarea_field(wp_unslash($_POST['test_options_text'])) : '';
-                $options = array_values(array_filter(array_map('sanitize_text_field', preg_split('/\r\n|\r|\n/', $options_text)), static function ($value) { return $value !== ''; }));
-                $correct_answer = isset($_POST['test_correct_answer']) ? sanitize_text_field(wp_unslash($_POST['test_correct_answer'])) : '';
-                $correct_index = null;
-                foreach ($options as $index => $option) {
-                    if ($correct_answer !== '' && $option === $correct_answer) { $correct_index = $index; break; }
+        if (!current_user_can('edit_post', $week_id)) {
+            echo '<div class="tfp-editor-notice" role="alert">' . esc_html__('You do not have permission to edit this week.', 'tfp-dashboard') . '</div>';
+        } elseif ($test_action === 'remove_test' && $found_index >= 0) {
+            array_splice($test_questions, $found_index, 1);
+            update_post_meta($week_id, 'tfp_week_test_questions', wp_json_encode(array_values($test_questions)));
+            $selected_test_id = !empty($test_questions) ? (string) ($test_questions[0]['id'] ?? '') : '';
+            $selected_test = !empty($test_questions) ? $test_questions[0] : null;
+            $is_new_test = false;
+            echo '<div class="tfp-editor-notice" role="status">' . esc_html__('Test question removed. Existing student response records have been retained.', 'tfp-dashboard') . '</div>';
+        } elseif ($test_action === 'duplicate_test' && $found_index >= 0) {
+            $copy = $test_questions[$found_index];
+            $copy['id'] = 'q' . wp_generate_password(12, false, false);
+            if (!empty($copy['prompt'])) {
+                $copy['prompt'] = (string) $copy['prompt'] . ' (Copy)';
+            }
+            if (!empty($copy['mc_prompt'])) {
+                $copy['mc_prompt'] = (string) $copy['mc_prompt'] . ' (Copy)';
+            }
+            array_splice($test_questions, $found_index + 1, 0, [$copy]);
+            update_post_meta($week_id, 'tfp_week_test_questions', wp_json_encode(array_values($test_questions)));
+            $selected_test_id = (string) $copy['id'];
+            $selected_test = $copy;
+            $is_new_test = false;
+            echo '<div class="tfp-editor-notice" role="status">' . esc_html__('Test question duplicated.', 'tfp-dashboard') . '</div>';
+        } elseif (in_array($test_action, ['create_test', 'save_test'], true)) {
+            $type = isset($_POST['test_type']) ? sanitize_key(wp_unslash($_POST['test_type'])) : 'multiple_choice';
+            if (!in_array($type, ['multiple_choice', 'written', 'both'], true)) {
+                $type = 'multiple_choice';
+            }
+            $options_text = isset($_POST['test_options_text']) ? sanitize_textarea_field(wp_unslash($_POST['test_options_text'])) : '';
+            $options = array_values(array_filter(array_map('sanitize_text_field', preg_split('/\r\n|\r|\n/', $options_text)), static function ($value) {
+                return $value !== '';
+            }));
+            $correct_answer = isset($_POST['test_correct_answer']) ? sanitize_text_field(wp_unslash($_POST['test_correct_answer'])) : '';
+            $correct_index = null;
+            foreach ($options as $index => $option) {
+                if ($correct_answer !== '' && $option === $correct_answer) {
+                    $correct_index = $index;
+                    break;
                 }
-                $mc_prompt = isset($_POST['test_mc_prompt']) ? sanitize_textarea_field(wp_unslash($_POST['test_mc_prompt'])) : '';
-                $written_prompt = isset($_POST['test_written_prompt']) ? sanitize_textarea_field(wp_unslash($_POST['test_written_prompt'])) : '';
-                $plain_prompt = isset($_POST['test_prompt']) ? sanitize_textarea_field(wp_unslash($_POST['test_prompt'])) : '';
-                $prompt = $type === 'both' ? $mc_prompt : ($type === 'written' ? $written_prompt : $plain_prompt);
-                $tags_raw = isset($_POST['test_mastery_tags']) ? sanitize_text_field(wp_unslash($_POST['test_mastery_tags'])) : '';
-                $tags = array_values(array_filter(array_map('sanitize_text_field', array_map('trim', explode(',', $tags_raw)))));
-                $entry = [
+            }
+            $mc_prompt = isset($_POST['test_mc_prompt']) ? sanitize_textarea_field(wp_unslash($_POST['test_mc_prompt'])) : '';
+            $written_prompt = isset($_POST['test_written_prompt']) ? sanitize_textarea_field(wp_unslash($_POST['test_written_prompt'])) : '';
+            $plain_prompt = isset($_POST['test_prompt']) ? sanitize_textarea_field(wp_unslash($_POST['test_prompt'])) : '';
+            $prompt = $type === 'both' ? $mc_prompt : ($type === 'written' ? $written_prompt : $plain_prompt);
+            $tags_raw = isset($_POST['test_mastery_tags']) ? sanitize_text_field(wp_unslash($_POST['test_mastery_tags'])) : '';
+            $tags = array_values(array_filter(array_map('sanitize_text_field', array_map('trim', explode(',', $tags_raw)))));
+
+            $needs_multiple_choice = in_array($type, ['multiple_choice', 'both'], true);
+            $validation_error = '';
+            if (trim($prompt) === '') {
+                $validation_error = __('Please enter a question prompt before saving.', 'tfp-dashboard');
+            } elseif ($needs_multiple_choice && count($options) < 2) {
+                $validation_error = __('Add at least two answer options for a multiple-choice question.', 'tfp-dashboard');
+            } elseif ($needs_multiple_choice && $correct_index === null) {
+                $validation_error = __('Choose a correct answer that matches one of the options.', 'tfp-dashboard');
+            } elseif ($type === 'both' && trim($written_prompt) === '') {
+                $validation_error = __('Please enter the written response prompt.', 'tfp-dashboard');
+            }
+
+            if ($validation_error !== '') {
+                $selected_test_id = $qid;
+                $selected_test = [
                     'id' => $qid,
                     'type' => $type,
                     'prompt' => $prompt,
@@ -71,11 +122,41 @@ if ('POST' === strtoupper($_SERVER['REQUEST_METHOD'] ?? '') && isset($_POST['tfp
                     'mastery_tags' => $tags,
                     'supporting_scriptures' => isset($_POST['test_scriptures']) ? sanitize_text_field(wp_unslash($_POST['test_scriptures'])) : '',
                 ];
-                $test_questions[$found_index] = array_merge($test_questions[$found_index], $entry);
-                update_post_meta($week_id, 'tfp_week_test_questions', wp_json_encode(array_values($test_questions)));
-                $selected_test_id = $qid;
-                $selected_test = $test_questions[$found_index];
-                echo '<div class="tfp-editor-notice" role="status">' . esc_html__('Test question saved successfully.', 'tfp-dashboard') . '</div>';
+                $is_new_test = ($test_action === 'create_test');
+                echo '<div class="tfp-editor-notice" role="alert">' . esc_html($validation_error) . '</div>';
+            } else {
+                $entry_id = $qid !== '' ? $qid : ('q' . wp_generate_password(12, false, false));
+                $entry = [
+                    'id' => $entry_id,
+                    'type' => $type,
+                    'prompt' => $prompt,
+                    'mc_prompt' => $mc_prompt,
+                    'written_prompt' => $written_prompt,
+                    'options' => $options,
+                    'correct_answer' => $correct_answer,
+                    'written_correct_answer' => isset($_POST['test_written_correct_answer']) ? sanitize_text_field(wp_unslash($_POST['test_written_correct_answer'])) : '',
+                    'correct_index' => $correct_index,
+                    'explanation' => isset($_POST['test_explanation']) ? sanitize_textarea_field(wp_unslash($_POST['test_explanation'])) : '',
+                    'written_explanation' => isset($_POST['test_written_explanation']) ? sanitize_textarea_field(wp_unslash($_POST['test_written_explanation'])) : '',
+                    'mastery_tags' => $tags,
+                    'supporting_scriptures' => isset($_POST['test_scriptures']) ? sanitize_text_field(wp_unslash($_POST['test_scriptures'])) : '',
+                ];
+
+                if ($test_action === 'create_test' && $qid === '') {
+                    $test_questions[] = $entry;
+                    update_post_meta($week_id, 'tfp_week_test_questions', wp_json_encode(array_values($test_questions)));
+                    $selected_test_id = $entry_id;
+                    $selected_test = $entry;
+                    $is_new_test = false;
+                    echo '<div class="tfp-editor-notice" role="status">' . esc_html__('Test question created successfully.', 'tfp-dashboard') . '</div>';
+                } elseif ($test_action === 'save_test' && $found_index >= 0) {
+                    $test_questions[$found_index] = array_merge($test_questions[$found_index], $entry);
+                    update_post_meta($week_id, 'tfp_week_test_questions', wp_json_encode(array_values($test_questions)));
+                    $selected_test_id = $entry_id;
+                    $selected_test = $test_questions[$found_index];
+                    $is_new_test = false;
+                    echo '<div class="tfp-editor-notice" role="status">' . esc_html__('Test question saved successfully.', 'tfp-dashboard') . '</div>';
+                }
             }
         }
     }
@@ -99,7 +180,8 @@ if ('POST' === strtoupper($_SERVER['REQUEST_METHOD'] ?? '') && isset($_POST['tfp
 </style>
 <section class="tfp-editor-workspace tfp-editor-test-workspace" id="tfp-test-bank-editor">
     <div class="tfp-editor-workspace-heading">
-        <div><h2><?php esc_html_e('Test Bank Editor', 'tfp-dashboard'); ?></h2><p><?php esc_html_e('Manage mastery assessments, mastery tracking tags, and performance tracking questions.', 'tfp-dashboard'); ?></p></div>
+        <div><h2><?php esc_html_e('Test Bank Editor', 'tfp-dashboard'); ?></h2><p><?php esc_html_e('Create and manage mastery assessments, mastery tracking tags, and performance tracking questions.', 'tfp-dashboard'); ?></p></div>
+        <a class="tfp-editor-secondary" href="<?php echo esc_url(add_query_arg(['week_editor' => '1', 'week_id' => $week_id, 'editor_tab' => 'test_bank', 'test_new' => '1'], tfp_admin_course_detail_url($course_id))); ?>"><?php esc_html_e('+ Add Test Question', 'tfp-dashboard'); ?></a>
         <span class="tfp-editor-count"><?php echo esc_html(sprintf(__('%d items', 'tfp-dashboard'), count($test_questions))); ?></span>
     </div>
     <div class="tfp-editor-columns">
@@ -116,7 +198,7 @@ if ('POST' === strtoupper($_SERVER['REQUEST_METHOD'] ?? '') && isset($_POST['tfp
             </div>
         </section>
         <section class="tfp-editor-edit-panel">
-            <h3><?php esc_html_e('Edit Test Question', 'tfp-dashboard'); ?></h3>
+            <h3><?php echo $is_new_test ? esc_html__('Add Test Question', 'tfp-dashboard') : esc_html__('Edit Test Question', 'tfp-dashboard'); ?></h3>
             <?php if ($selected_test) :
                 $test_type = (string) ($selected_test['type'] ?? 'multiple_choice');
                 $test_options = (array) ($selected_test['options'] ?? []);
@@ -154,9 +236,13 @@ if ('POST' === strtoupper($_SERVER['REQUEST_METHOD'] ?? '') && isset($_POST['tfp
                 <label><?php esc_html_e('Mastery Tags', 'tfp-dashboard'); ?><input type="text" name="test_mastery_tags" value="<?php echo esc_attr(implode(', ', $mastery_tags)); ?>" placeholder="<?php esc_attr_e('Add tags, separated by commas', 'tfp-dashboard'); ?>"><span class="tfp-test-tags-help"><?php esc_html_e('Separate each mastery tag with a comma.', 'tfp-dashboard'); ?></span></label>
                 <label><?php esc_html_e('Supporting Scriptures', 'tfp-dashboard'); ?><input type="text" name="test_scriptures" value="<?php echo esc_attr((string) ($selected_test['supporting_scriptures'] ?? '')); ?>"></label>
                 <div class="tfp-editor-actions">
-                    <button type="submit" name="tfp_course_editor_action" value="save_test" class="tfp-editor-save"><img class="tfp-homework-save-icon" src="https://thefollowproject.com/thefollowprojectstaging/wp-content/uploads/2026/11/Save.png" alt="" aria-hidden="true"> <?php esc_html_e('Save', 'tfp-dashboard'); ?></button>
-                    <button type="submit" name="tfp_course_editor_action" value="duplicate_test" class="tfp-editor-secondary"><?php esc_html_e('Duplicate', 'tfp-dashboard'); ?></button>
-                    <button type="submit" name="tfp_course_editor_action" value="remove_test" class="tfp-editor-secondary" onclick="return confirm('<?php echo esc_js(__('Remove this test question?', 'tfp-dashboard')); ?>');"><?php esc_html_e('Remove', 'tfp-dashboard'); ?></button>
+                    <button type="submit" name="tfp_course_editor_action" value="<?php echo esc_attr($is_new_test ? 'create_test' : 'save_test'); ?>" class="tfp-editor-save"><img class="tfp-homework-save-icon" src="https://thefollowproject.com/thefollowprojectstaging/wp-content/uploads/2026/11/Save.png" alt="" aria-hidden="true"> <?php echo $is_new_test ? esc_html__('Create Test Question', 'tfp-dashboard') : esc_html__('Save', 'tfp-dashboard'); ?></button>
+                    <?php if (!$is_new_test) : ?>
+                        <button type="submit" name="tfp_course_editor_action" value="duplicate_test" class="tfp-editor-secondary"><?php esc_html_e('Duplicate', 'tfp-dashboard'); ?></button>
+                        <button type="submit" name="tfp_course_editor_action" value="remove_test" class="tfp-editor-secondary" onclick="return confirm('<?php echo esc_js(__('Remove this test question? Existing student response records will be retained.', 'tfp-dashboard')); ?>');"><?php esc_html_e('Remove', 'tfp-dashboard'); ?></button>
+                    <?php else : ?>
+                        <a class="tfp-editor-secondary" href="<?php echo esc_url(add_query_arg(['week_editor' => '1', 'week_id' => $week_id, 'editor_tab' => 'test_bank'], tfp_admin_course_detail_url($course_id))); ?>"><?php esc_html_e('Cancel', 'tfp-dashboard'); ?></a>
+                    <?php endif; ?>
                 </div>
             </form>
             <?php else : ?><p class="tfp-editor-empty"><?php esc_html_e('Select a test question from the list to edit it.', 'tfp-dashboard'); ?></p><?php endif; ?>
@@ -189,7 +275,7 @@ document.addEventListener('DOMContentLoaded', function () {
     form.querySelectorAll('input[name="test_type"]').forEach(function (radio) { radio.addEventListener('change', toggle); });
     form.addEventListener('submit', function (event) {
         var submitter = event.submitter;
-        if (submitter && submitter.value !== 'save_test') return;
+        if (submitter && submitter.value !== 'save_test' && submitter.value !== 'create_test') return;
         var selected = form.querySelector('input[name="test_type"]:checked');
         if (!selected) return;
         var type = selected.value;

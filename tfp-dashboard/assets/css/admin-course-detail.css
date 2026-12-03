@@ -1111,6 +1111,10 @@ body.tfp-admin-dashboard-view .tfp-admin-page-header p {
 .tfp-admin-course-editor-app .tfp-editor-count{padding:4px 8px;border:1px solid #d4d8d9;border-radius:12px;background:#e7e9e9;color:#596064;font:400 9px/1.2 var(--tfp-dash-font,"Eudoxus Sans",sans-serif)}
 .tfp-admin-course-editor-app .tfp-editor-columns{display:grid;grid-template-columns:minmax(260px,.82fr) minmax(300px,1fr);gap:10px;align-items:stretch}
 .tfp-admin-course-editor-app .tfp-editor-list-panel,.tfp-admin-course-editor-app .tfp-editor-edit-panel{min-width:0;padding:12px;border:1px solid #d0d0d0;border-radius:9px;background:#fff}
+.tfp-admin-course-editor-app .tfp-editor-list-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:9px}
+.tfp-admin-course-editor-app .tfp-editor-list-heading h3{flex:1;min-width:0;margin:0}
+.tfp-admin-course-editor-app .tfp-editor-list-heading .tfp-editor-secondary{flex:0 0 auto;white-space:nowrap}
+@media(max-width:700px){.tfp-admin-course-editor-app .tfp-editor-list-heading{align-items:flex-start;flex-wrap:wrap}.tfp-admin-course-editor-app .tfp-editor-list-heading h3{width:100%;flex-basis:100%}}
 .tfp-admin-course-editor-app .tfp-editor-edit-panel{background:#dfe3e4}
 .tfp-admin-course-editor-app .tfp-editor-list-panel h3,.tfp-admin-course-editor-app .tfp-editor-edit-panel h3{margin:0 0 9px;padding-bottom:8px;border-bottom:1px solid #c9ced0;color:#171717;font:700 10px/1.35 var(--tfp-dash-font,"Eudoxus Sans",sans-serif)}
 .tfp-admin-course-editor-app .tfp-editor-reading-list{max-height:290px;overflow-y:auto;border:1px solid #d0d5d6;border-radius:7px;background:#fff;scrollbar-width:thin}
