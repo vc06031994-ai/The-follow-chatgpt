@@ -106,6 +106,22 @@ if ('POST' === strtoupper($_SERVER['REQUEST_METHOD'] ?? '') && isset($_POST['tfp
             }
 
             if ($validation_error !== '') {
+                $selected_test_id = $qid;
+                $selected_test = [
+                    'id' => $qid,
+                    'type' => $type,
+                    'prompt' => $prompt,
+                    'mc_prompt' => $mc_prompt,
+                    'written_prompt' => $written_prompt,
+                    'options' => $options,
+                    'correct_answer' => $correct_answer,
+                    'written_correct_answer' => isset($_POST['test_written_correct_answer']) ? sanitize_text_field(wp_unslash($_POST['test_written_correct_answer'])) : '',
+                    'correct_index' => $correct_index,
+                    'explanation' => isset($_POST['test_explanation']) ? sanitize_textarea_field(wp_unslash($_POST['test_explanation'])) : '',
+                    'written_explanation' => isset($_POST['test_written_explanation']) ? sanitize_textarea_field(wp_unslash($_POST['test_written_explanation'])) : '',
+                    'mastery_tags' => $tags,
+                    'supporting_scriptures' => isset($_POST['test_scriptures']) ? sanitize_text_field(wp_unslash($_POST['test_scriptures'])) : '',
+                ];
                 $is_new_test = ($test_action === 'create_test');
                 echo '<div class="tfp-editor-notice" role="alert">' . esc_html($validation_error) . '</div>';
             } else {
