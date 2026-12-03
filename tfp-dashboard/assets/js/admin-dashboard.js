@@ -89,13 +89,20 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 });
 
-/* Course Editor: submit the active reading form from the page-level Save button. */
+/* Course Editor: submit the active content form from the page-level Save button. */
 document.addEventListener('click', function (event) {
     var saveTrigger = event.target.closest('[data-tfp-editor-save-trigger]');
     if (saveTrigger) {
-        var readingForm = document.querySelector('.tfp-editor-reading-form');
-        if (readingForm) {
-            readingForm.requestSubmit();
+        var editorForm = document.querySelector('.tfp-editor-reading-form, .tfp-homework-editor-form, .tfp-test-editor-form');
+        if (editorForm) {
+            if (editorForm.classList.contains('tfp-test-editor-form')) {
+                var testSaveButton = editorForm.querySelector('button[name="tfp_course_editor_action"]');
+                if (testSaveButton) {
+                    editorForm.requestSubmit(testSaveButton);
+                }
+            } else {
+                editorForm.requestSubmit();
+            }
         }
     }
 
