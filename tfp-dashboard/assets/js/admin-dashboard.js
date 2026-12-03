@@ -1,5 +1,10 @@
 /* TFP Admin Dashboard interactions */
 document.addEventListener('DOMContentLoaded', function () {
+    // Prevent duplicate Payouts return links if a cached/template fragment outputs the action twice.
+    var payoutBackLinks = document.querySelectorAll('.tfp-payments-page-heading .tfp-payouts-back-top');
+    payoutBackLinks.forEach(function (link, index) {
+        if (index > 0) link.remove();
+    });
     var app = document.querySelector('.tfp-admin-app');
     if (app) {
         var main = app.querySelector('.tfp-admin-main');
