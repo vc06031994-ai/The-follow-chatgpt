@@ -36,7 +36,8 @@ function tfp_admin_course_editor_render($course_id, $data) {
     }
 
     $notice = '';
-    $selected_reading_id = isset($_GET['reading_id']) ? absint($_GET['reading_id']) : 0;
+    $is_new_reading = !empty($_GET['reading_new']);
+    $selected_reading_id = $is_new_reading ? 0 : (isset($_GET['reading_id']) ? absint($_GET['reading_id']) : 0);
     if ('POST' === strtoupper($_SERVER['REQUEST_METHOD'] ?? '') && isset($_POST['tfp_course_editor_action'])) {
         check_admin_referer('tfp_course_editor_' . $course_id . '_' . $week_id);
         $action = sanitize_key(wp_unslash($_POST['tfp_course_editor_action']));
@@ -46,7 +47,31 @@ function tfp_admin_course_editor_render($course_id, $data) {
             $reading = null;
         }
 
-        if ('save' === $action && $reading && current_user_can('edit_post', $reading_id)) {
+        if ('create' === $action && current_user_can('edit_post', $week_id)) {
+            $title = isset($_POST['reading_title']) ? sanitize_text_field(wp_unslash($_POST['reading_title'])) : '';
+            $body = isset($_POST['reading_content']) ? wp_kses_post(wp_unslash($_POST['reading_content'])) : '';
+            if ($title === '' || trim(wp_strip_all_tags($body)) === '') {
+                $notice = __('Please add a reference and reading text before saving.', 'tfp-dashboard');
+                $is_new_reading = true;
+            } else {
+                $created_id = wp_insert_post([
+                    'post_type' => 'tfp_reading',
+                    'post_status' => 'publish',
+                    'post_title' => $title,
+                    'post_content' => $body,
+                    'post_author' => get_current_user_id(),
+                ], true);
+                if (!is_wp_error($created_id)) {
+                    update_post_meta($created_id, '_tfp_lesson_id', $week_id);
+                    $selected_reading_id = (int) $created_id;
+                    $is_new_reading = false;
+                    $notice = __('Reading created successfully.', 'tfp-dashboard');
+                } else {
+                    $is_new_reading = true;
+                    $notice = __('The reading could not be created. Please try again.', 'tfp-dashboard');
+                }
+            }
+        } elseif ('save' === $action && $reading && current_user_can('edit_post', $reading_id)) {
             $title = isset($_POST['reading_title']) ? sanitize_text_field(wp_unslash($_POST['reading_title'])) : '';
             $body = isset($_POST['reading_content']) ? wp_kses_post(wp_unslash($_POST['reading_content'])) : '';
             $saved = wp_update_post([
@@ -67,11 +92,14 @@ function tfp_admin_course_editor_render($course_id, $data) {
                 'post_title' => $reading->post_title . ' (Copy)',
                 'post_content' => $reading->post_content,
                 'menu_order' => (int) $reading->menu_order + 1,
+                'post_author' => get_current_user_id(),
             ], true);
             if (!is_wp_error($copy_id)) {
                 update_post_meta($copy_id, '_tfp_lesson_id', $week_id);
                 $selected_reading_id = (int) $copy_id;
                 $notice = __('Reading duplicated as a draft.', 'tfp-dashboard');
+            } else {
+                $notice = __('The reading could not be duplicated. Please try again.', 'tfp-dashboard');
             }
         } elseif ('move' === $action && $reading && current_user_can('edit_post', $reading_id)) {
             $target_week = isset($_POST['target_week_id']) ? absint($_POST['target_week_id']) : 0;
@@ -87,9 +115,16 @@ function tfp_admin_course_editor_render($course_id, $data) {
                 $selected_reading_id = 0;
                 $notice = __('Reading moved to the selected week.', 'tfp-dashboard');
             }
+        } elseif ('delete' === $action && $reading && current_user_can('delete_post', $reading_id)) {
+            $trashed = wp_trash_post($reading_id);
+            if ($trashed) {
+                $selected_reading_id = 0;
+                $notice = __('Reading moved to Trash.', 'tfp-dashboard');
+            } else {
+                $notice = __('The reading could not be moved to Trash. Please try again.', 'tfp-dashboard');
+            }
         }
     }
-
     $readings = get_posts([
         'post_type' => 'tfp_reading',
         'post_status' => ['publish', 'draft', 'pending', 'private'],
@@ -98,7 +133,7 @@ function tfp_admin_course_editor_render($course_id, $data) {
         'meta_value' => $week_id,
         'orderby' => ['menu_order' => 'ASC', 'date' => 'ASC'],
     ]);
-    if (!$selected_reading_id && !empty($readings)) {
+    if (!$is_new_reading && !$selected_reading_id && !empty($readings)) {
         $selected_reading_id = (int) $readings[0]->ID;
     }
     $selected_reading = null;
@@ -152,7 +187,7 @@ function tfp_admin_course_editor_render($course_id, $data) {
             <header class="tfp-admin-page-header tfp-admin-course-editor-header">
                 <div><h1><?php esc_html_e('Course Editor', 'tfp-dashboard'); ?></h1><p><?php esc_html_e('Modify the master curriculum template. Select a week below to begin.', 'tfp-dashboard'); ?></p></div>
                 <div class="tfp-admin-course-editor-header-actions">
-                    <button type="button" class="tfp-editor-top-save" data-tfp-editor-save-trigger <?php disabled(!$selected_reading); ?>><img src="https://thefollowproject.com/thefollowprojectstaging/wp-content/uploads/2026/11/Save.png" alt="" aria-hidden="true"><?php esc_html_e('Save', 'tfp-dashboard'); ?></button>
+                    <button type="button" class="tfp-editor-top-save" data-tfp-editor-save-trigger <?php disabled(!$selected_reading && !$is_new_reading); ?>><img src="https://thefollowproject.com/thefollowprojectstaging/wp-content/uploads/2026/11/Save.png" alt="" aria-hidden="true"><?php esc_html_e('Save', 'tfp-dashboard'); ?></button>
                     <a class="tfp-editor-discard" href="<?php echo esc_url($plan_url); ?>"><?php esc_html_e('Discard Draft', 'tfp-dashboard'); ?></a>
                 </div>
             </header>
@@ -170,24 +205,39 @@ function tfp_admin_course_editor_render($course_id, $data) {
                 <nav class="tfp-editor-tabs" aria-label="<?php esc_attr_e('Content type', 'tfp-dashboard'); ?>"><div class="tfp-editor-tab-links"><a class="<?php echo $editor_tab === 'reading' ? 'is-active' : ''; ?>" href="<?php echo esc_url(add_query_arg(['week_editor' => '1', 'week_id' => $week_id, 'editor_tab' => 'reading'], tfp_admin_course_detail_url($course_id))); ?>"><?php esc_html_e('Reading', 'tfp-dashboard'); ?></a><a class="<?php echo $editor_tab === 'homework' ? 'is-active' : ''; ?>" href="<?php echo esc_url(add_query_arg(['week_editor' => '1', 'week_id' => $week_id, 'editor_tab' => 'homework'], tfp_admin_course_detail_url($course_id))); ?>"><?php esc_html_e('Homework', 'tfp-dashboard'); ?></a><a class="<?php echo $editor_tab === 'test_bank' ? 'is-active' : ''; ?>" href="<?php echo esc_url(add_query_arg(['week_editor' => '1', 'week_id' => $week_id, 'editor_tab' => 'test_bank'], tfp_admin_course_detail_url($course_id))); ?>"><?php esc_html_e('Test Bank', 'tfp-dashboard'); ?></a></div><p class="tfp-editor-last-sync"><?php echo esc_html(sprintf(__('Last sync: %1$s • by %2$s • OK', 'tfp-dashboard'), get_post_modified_time('M j, Y • g:i A', false, $course_id, true), $name)); ?></p></nav>
                 <?php if ($editor_tab === 'reading') : ?>
                 <section class="tfp-editor-workspace" id="tfp-reading-editor">
-                    <div class="tfp-editor-workspace-heading"><div><h2><?php esc_html_e('Reading Editor', 'tfp-dashboard'); ?></h2><p><?php esc_html_e('Edit the scripture list for the week', 'tfp-dashboard'); ?></p></div><span class="tfp-editor-count"><?php echo esc_html(sprintf(__('%d items', 'tfp-dashboard'), count($readings))); ?></span></div>
+                    <div class="tfp-editor-workspace-heading"><div><h2><?php esc_html_e('Reading Editor', 'tfp-dashboard'); ?></h2><p><?php esc_html_e('Create and manage the scripture list for the week', 'tfp-dashboard'); ?></p></div><span class="tfp-editor-count"><?php echo esc_html(sprintf(__('%d items', 'tfp-dashboard'), count($readings))); ?></span></div>
                     <div class="tfp-editor-columns">
-                        <section class="tfp-editor-list-panel"><h3><?php esc_html_e('Scrollable reading list', 'tfp-dashboard'); ?></h3><div class="tfp-editor-reading-list">
+                        <section class="tfp-editor-list-panel"><div class="tfp-editor-list-heading"><h3><?php esc_html_e('Scrollable reading list', 'tfp-dashboard'); ?></h3><a class="tfp-editor-secondary" href="<?php echo esc_url(add_query_arg(['week_editor' => '1', 'week_id' => $week_id, 'editor_tab' => 'reading', 'reading_new' => '1'], tfp_admin_course_detail_url($course_id))); ?>"><?php esc_html_e('+ Add Reading', 'tfp-dashboard'); ?></a></div><div class="tfp-editor-reading-list">
                             <?php foreach ($readings as $item) : ?><a class="tfp-editor-reading-item<?php echo (int) $item->ID === $selected_reading_id ? ' is-active' : ''; ?>" href="<?php echo esc_url(add_query_arg(['week_editor' => '1', 'week_id' => $week_id, 'reading_id' => $item->ID], tfp_admin_course_detail_url($course_id))); ?>"><strong><?php echo esc_html($item->post_title); ?></strong><small><?php echo 'publish' === $item->post_status ? esc_html__('Template published and ready for assignment', 'tfp-dashboard') : esc_html(ucfirst($item->post_status)); ?></small></a><?php endforeach; ?>
                             <?php if (empty($readings)) : ?><p class="tfp-editor-empty"><?php esc_html_e('No reading passages are assigned to this week yet.', 'tfp-dashboard'); ?></p><?php endif; ?>
                         </div></section>
-                        <section class="tfp-editor-edit-panel"><h3><?php esc_html_e('Edit Reading', 'tfp-dashboard'); ?></h3>
-                            <?php if ($selected_reading) : ?>
-                            <form method="post" class="tfp-editor-reading-form"><?php wp_nonce_field('tfp_course_editor_' . $course_id . '_' . $week_id); ?><input type="hidden" name="tfp_course_editor_action" value="save"><input type="hidden" name="reading_id" value="<?php echo esc_attr($selected_reading->ID); ?>">
-                                <label for="tfp-reading-title"><?php esc_html_e('Reference', 'tfp-dashboard'); ?></label><input id="tfp-reading-title" type="text" name="reading_title" value="<?php echo esc_attr($selected_reading->post_title); ?>">
-                                <label for="tfp-reading-content"><?php esc_html_e('Scripture Text', 'tfp-dashboard'); ?></label><textarea id="tfp-reading-content" name="reading_content" rows="6"><?php echo esc_textarea($selected_reading->post_content); ?></textarea>
-                                <div class="tfp-editor-actions"><button type="submit" class="tfp-editor-save">▣ <?php esc_html_e('Save', 'tfp-dashboard'); ?></button>
-                                    <button type="submit" name="tfp_course_editor_action" value="duplicate" class="tfp-editor-secondary"><?php esc_html_e('Duplicate', 'tfp-dashboard'); ?></button>
-                                    <button type="button" class="tfp-editor-secondary" data-tfp-editor-move-toggle><?php esc_html_e('↕ Move', 'tfp-dashboard'); ?></button>
+                        <section class="tfp-editor-edit-panel">
+                            <h3><?php echo $is_new_reading ? esc_html__('Add Reading', 'tfp-dashboard') : esc_html__('Edit Reading', 'tfp-dashboard'); ?></h3>
+                            <?php if ($selected_reading || $is_new_reading) :
+                                $reading_form_title = $selected_reading ? $selected_reading->post_title : '';
+                                $reading_form_content = $selected_reading ? $selected_reading->post_content : '';
+                            ?>
+                            <form method="post" class="tfp-editor-reading-form">
+                                <?php wp_nonce_field('tfp_course_editor_' . $course_id . '_' . $week_id); ?>
+                                <input type="hidden" name="tfp_course_editor_action" value="<?php echo esc_attr($is_new_reading ? 'create' : 'save'); ?>">
+                                <input type="hidden" name="reading_id" value="<?php echo esc_attr($selected_reading ? $selected_reading->ID : 0); ?>">
+                                <label for="tfp-reading-title"><?php esc_html_e('Reference', 'tfp-dashboard'); ?></label><input id="tfp-reading-title" type="text" name="reading_title" value="<?php echo esc_attr($reading_form_title); ?>" required>
+                                <label for="tfp-reading-content"><?php esc_html_e('Scripture Text', 'tfp-dashboard'); ?></label><textarea id="tfp-reading-content" name="reading_content" rows="6" required><?php echo esc_textarea($reading_form_content); ?></textarea>
+                                <div class="tfp-editor-actions">
+                                    <button type="submit" class="tfp-editor-save">▣ <?php echo $is_new_reading ? esc_html__('Create Reading', 'tfp-dashboard') : esc_html__('Save', 'tfp-dashboard'); ?></button>
+                                    <?php if ($selected_reading) : ?>
+                                        <button type="submit" name="tfp_course_editor_action" value="duplicate" class="tfp-editor-secondary"><?php esc_html_e('Duplicate', 'tfp-dashboard'); ?></button>
+                                        <button type="button" class="tfp-editor-secondary" data-tfp-editor-move-toggle><?php esc_html_e('↕ Move', 'tfp-dashboard'); ?></button>
+                                        <button type="submit" name="tfp_course_editor_action" value="delete" class="tfp-editor-secondary" onclick="return confirm('<?php echo esc_js(__('Move this reading to Trash?', 'tfp-dashboard')); ?>');"><?php esc_html_e('Move to Trash', 'tfp-dashboard'); ?></button>
+                                    <?php else : ?>
+                                        <a class="tfp-editor-secondary" href="<?php echo esc_url(add_query_arg(['week_editor' => '1', 'week_id' => $week_id, 'editor_tab' => 'reading'], tfp_admin_course_detail_url($course_id))); ?>"><?php esc_html_e('Cancel', 'tfp-dashboard'); ?></a>
+                                    <?php endif; ?>
                                 </div>
-                                <div class="tfp-editor-move-row" hidden><label for="tfp-editor-target-week"><?php esc_html_e('Move to week', 'tfp-dashboard'); ?></label><select id="tfp-editor-target-week" name="target_week_id"><?php foreach ($weeks as $index => $item) : if ((int) $item->ID === $week_id) continue; ?><option value="<?php echo esc_attr($item->ID); ?>"><?php echo esc_html(sprintf(__('Week %d', 'tfp-dashboard'), $index + 1)); ?></option><?php endforeach; ?></select><button type="submit" name="tfp_course_editor_action" value="move" class="tfp-editor-save"><?php esc_html_e('Confirm Move', 'tfp-dashboard'); ?></button></div>
+                                <?php if ($selected_reading) : ?>
+                                    <div class="tfp-editor-move-row" hidden><label for="tfp-editor-target-week"><?php esc_html_e('Move to week', 'tfp-dashboard'); ?></label><select id="tfp-editor-target-week" name="target_week_id"><?php foreach ($weeks as $index => $item) : if ((int) $item->ID === $week_id) continue; ?><option value="<?php echo esc_attr($item->ID); ?>"><?php echo esc_html(sprintf(__('Week %d', 'tfp-dashboard'), $index + 1)); ?></option><?php endforeach; ?></select><button type="submit" name="tfp_course_editor_action" value="move" class="tfp-editor-save"><?php esc_html_e('Confirm Move', 'tfp-dashboard'); ?></button></div>
+                                <?php endif; ?>
                             </form>
-                            <?php else : ?><p class="tfp-editor-empty"><?php esc_html_e('Select a reading passage from the list to edit it.', 'tfp-dashboard'); ?></p><?php endif; ?>
+                            <?php else : ?><p class="tfp-editor-empty"><?php esc_html_e('Select a reading passage from the list to edit it, or use Add Reading to create a new one.', 'tfp-dashboard'); ?></p><?php endif; ?>
                         </section>
                     </div>
                     <div class="tfp-editor-footnote"><?php esc_html_e('This editor is for reading passages only.', 'tfp-dashboard'); ?></div>
