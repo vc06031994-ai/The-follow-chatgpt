@@ -36,6 +36,10 @@ function tfp_admin_course_editor_render($course_id, $data) {
     }
 
     $notice = '';
+    $editor_tab = isset($_GET['editor_tab']) ? sanitize_key(wp_unslash($_GET['editor_tab'])) : 'reading';
+    if (!in_array($editor_tab, ['reading', 'homework', 'test_bank'], true)) {
+        $editor_tab = 'reading';
+    }
     $is_new_reading = !empty($_GET['reading_new']);
     $selected_reading_id = $is_new_reading ? 0 : (isset($_GET['reading_id']) ? absint($_GET['reading_id']) : 0);
     if ('POST' === strtoupper($_SERVER['REQUEST_METHOD'] ?? '') && isset($_POST['tfp_course_editor_action'])) {
@@ -187,7 +191,7 @@ function tfp_admin_course_editor_render($course_id, $data) {
             <header class="tfp-admin-page-header tfp-admin-course-editor-header">
                 <div><h1><?php esc_html_e('Course Editor', 'tfp-dashboard'); ?></h1><p><?php esc_html_e('Modify the master curriculum template. Select a week below to begin.', 'tfp-dashboard'); ?></p></div>
                 <div class="tfp-admin-course-editor-header-actions">
-                    <button type="button" class="tfp-editor-top-save" data-tfp-editor-save-trigger <?php disabled(!$selected_reading && !$is_new_reading); ?>><img src="https://thefollowproject.com/thefollowprojectstaging/wp-content/uploads/2026/11/Save.png" alt="" aria-hidden="true"><?php esc_html_e('Save', 'tfp-dashboard'); ?></button>
+                    <button type="button" class="tfp-editor-top-save" data-tfp-editor-save-trigger <?php disabled($editor_tab === 'reading' && !$selected_reading && !$is_new_reading); ?>><img src="https://thefollowproject.com/thefollowprojectstaging/wp-content/uploads/2026/11/Save.png" alt="" aria-hidden="true"><?php esc_html_e('Save', 'tfp-dashboard'); ?></button>
                     <a class="tfp-editor-discard" href="<?php echo esc_url($plan_url); ?>"><?php esc_html_e('Discard Draft', 'tfp-dashboard'); ?></a>
                 </div>
             </header>
@@ -201,7 +205,7 @@ function tfp_admin_course_editor_render($course_id, $data) {
                     </select>
                     <noscript><button type="submit"><?php esc_html_e('Go', 'tfp-dashboard'); ?></button></noscript>
                 </form>
-                <?php $editor_tab = isset($_GET['editor_tab']) ? sanitize_key(wp_unslash($_GET['editor_tab'])) : 'reading'; if (!in_array($editor_tab, ['reading', 'homework', 'test_bank'], true)) { $editor_tab = 'reading'; } ?>
+                
                 <nav class="tfp-editor-tabs" aria-label="<?php esc_attr_e('Content type', 'tfp-dashboard'); ?>"><div class="tfp-editor-tab-links"><a class="<?php echo $editor_tab === 'reading' ? 'is-active' : ''; ?>" href="<?php echo esc_url(add_query_arg(['week_editor' => '1', 'week_id' => $week_id, 'editor_tab' => 'reading'], tfp_admin_course_detail_url($course_id))); ?>"><?php esc_html_e('Reading', 'tfp-dashboard'); ?></a><a class="<?php echo $editor_tab === 'homework' ? 'is-active' : ''; ?>" href="<?php echo esc_url(add_query_arg(['week_editor' => '1', 'week_id' => $week_id, 'editor_tab' => 'homework'], tfp_admin_course_detail_url($course_id))); ?>"><?php esc_html_e('Homework', 'tfp-dashboard'); ?></a><a class="<?php echo $editor_tab === 'test_bank' ? 'is-active' : ''; ?>" href="<?php echo esc_url(add_query_arg(['week_editor' => '1', 'week_id' => $week_id, 'editor_tab' => 'test_bank'], tfp_admin_course_detail_url($course_id))); ?>"><?php esc_html_e('Test Bank', 'tfp-dashboard'); ?></a></div><p class="tfp-editor-last-sync"><?php echo esc_html(sprintf(__('Last sync: %1$s • by %2$s • OK', 'tfp-dashboard'), get_post_modified_time('M j, Y • g:i A', false, $course_id, true), $name)); ?></p></nav>
                 <?php if ($editor_tab === 'reading') : ?>
                 <section class="tfp-editor-workspace" id="tfp-reading-editor">
