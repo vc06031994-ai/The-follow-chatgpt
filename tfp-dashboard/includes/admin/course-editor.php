@@ -78,16 +78,22 @@ function tfp_admin_course_editor_render($course_id, $data) {
         } elseif ('save' === $action && $reading && current_user_can('edit_post', $reading_id)) {
             $title = isset($_POST['reading_title']) ? sanitize_text_field(wp_unslash($_POST['reading_title'])) : '';
             $body = isset($_POST['reading_content']) ? wp_kses_post(wp_unslash($_POST['reading_content'])) : '';
-            $saved = wp_update_post([
-                'ID' => $reading_id,
-                'post_title' => $title,
-                'post_content' => $body,
-            ], true);
-            if (!is_wp_error($saved)) {
+            if ($title === '' || trim(wp_strip_all_tags($body)) === '') {
                 $selected_reading_id = $reading_id;
-                $notice = __('Reading saved successfully.', 'tfp-dashboard');
+                $notice = __('Please add a reference and reading text before saving.', 'tfp-dashboard');
             } else {
-                $notice = __('The reading could not be saved. Please try again.', 'tfp-dashboard');
+                $saved = wp_update_post([
+                    'ID' => $reading_id,
+                    'post_title' => $title,
+                    'post_content' => $body,
+                ], true);
+                if (!is_wp_error($saved)) {
+                    $selected_reading_id = $reading_id;
+                    $notice = __('Reading saved successfully.', 'tfp-dashboard');
+                } else {
+                    $selected_reading_id = $reading_id;
+                    $notice = __('The reading could not be saved. Please try again.', 'tfp-dashboard');
+                }
             }
         } elseif ('duplicate' === $action && $reading && current_user_can('edit_post', $reading_id)) {
             $copy_id = wp_insert_post([
@@ -218,8 +224,13 @@ function tfp_admin_course_editor_render($course_id, $data) {
                         <section class="tfp-editor-edit-panel">
                             <h3><?php echo $is_new_reading ? esc_html__('Add Reading', 'tfp-dashboard') : esc_html__('Edit Reading', 'tfp-dashboard'); ?></h3>
                             <?php if ($selected_reading || $is_new_reading) :
-                                $reading_form_title = $selected_reading ? $selected_reading->post_title : '';
-                                $reading_form_content = $selected_reading ? $selected_reading->post_content : '';
+                                $preserve_reading_submission = 'POST' === strtoupper($_SERVER['REQUEST_METHOD'] ?? '') && isset($_POST['tfp_course_editor_action']) && in_array(sanitize_key(wp_unslash($_POST['tfp_course_editor_action'])), ['create', 'save'], true);
+                                $reading_form_title = $preserve_reading_submission && isset($_POST['reading_title'])
+                                    ? sanitize_text_field(wp_unslash($_POST['reading_title']))
+                                    : ($selected_reading ? $selected_reading->post_title : '');
+                                $reading_form_content = $preserve_reading_submission && isset($_POST['reading_content'])
+                                    ? wp_kses_post(wp_unslash($_POST['reading_content']))
+                                    : ($selected_reading ? $selected_reading->post_content : '');
                             ?>
                             <form method="post" class="tfp-editor-reading-form">
                                 <?php wp_nonce_field('tfp_course_editor_' . $course_id . '_' . $week_id); ?>
