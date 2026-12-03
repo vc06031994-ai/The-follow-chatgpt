@@ -90,6 +90,20 @@ if ('POST' === strtoupper($_SERVER['REQUEST_METHOD'] ?? '') && isset($_POST['tfp
             $primary_prompt = $type === 'both' ? $mc_prompt : $prompt;
 
             if (trim($primary_prompt) === '') {
+                $selected_homework_id = $qid;
+                $selected_homework = [
+                    'id' => $qid,
+                    'type' => $type,
+                    'prompt' => $primary_prompt,
+                    'options' => $options,
+                    'correct_index' => $correct_index,
+                    'correct_answer' => $correct_answer,
+                    'expected_response_guide' => isset($_POST['homework_expected_guide']) ? sanitize_textarea_field(wp_unslash($_POST['homework_expected_guide'])) : '',
+                    'answer_explanation' => isset($_POST['homework_explanation']) ? sanitize_textarea_field(wp_unslash($_POST['homework_explanation'])) : '',
+                    'supporting_scriptures' => isset($_POST['homework_scriptures']) ? sanitize_text_field(wp_unslash($_POST['homework_scriptures'])) : '',
+                    'mc_prompt' => $mc_prompt,
+                    'written_prompt' => $written_prompt,
+                ];
                 $is_new_homework = ($action === 'create_homework');
                 echo '<div class="tfp-editor-notice" role="alert">' . esc_html__('Please enter a question prompt before saving.', 'tfp-dashboard') . '</div>';
             } else {
